@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>スリーヒントパネル探し</title>
+    <style>
+        body { margin: 0; background: #000; color: #fff; font-family: sans-serif; text-align: center; overflow: hidden; touch-action: manipulation; }
+        h1 { margin: 5px; font-size: 20px; }
+        #hints { display: flex; justify-content: space-around; padding: 10px; }
+        .hint { background: #222; padding: 10px; border-radius: 10px; font-size: 18px; border: 2px solid #444; min-width: 80px; }
+        #timeBarWrap { width: 90%; height: 20px; margin: 10px auto; background: #333; border-radius: 10px; overflow: hidden; border: 2px solid #555; }
+        #timeBar { height: 100%; width: 100%; background: lime; transition: width 0.1s linear; }
+        #grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 10px; max-width: 500px; margin: 0 auto; }
+        .panel { aspect-ratio: 1; background: #111; border-radius: 10px; font-size: 40px; display: flex; align-items: center; justify-content: center; border: 2px solid #333; cursor: pointer; }
+        #info { font-size: 16px; margin-bottom: 5px; }
+        #overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; font-size: 50px; z-index: 10; font-weight: bold; cursor: pointer; }
+        .blink { animation: blink 0.3s infinite; }
+        @keyframes blink { 50% { opacity: 0.3; } }
+        .shake { animation: shake 0.3s; }
+        @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+        .flash { animation: flash 0.2s alternate 3; }
+        @keyframes flash { from { background: #0f0; } to { background: #fff; } }
+    </style>
+</head>
+<body>
+
+<h1>スリーヒントパネル探し</h1>
+<div id="hints">
+    <div class="hint" id="h1"></div>
+    <div class="hint" id="h2"></div>
+    <div class="hint" id="h3"></div>
+</div>
+<div id="timeBarWrap"><div id="timeBar"></div></div>
+<div id="info">SCORE: <span id="scoreEl">0</span> | COMBO: <span id="comboEl">0</span> | HI: <span id="hiEl">0</span></div>
+<div id="grid"></div>
+<div id="overlay">CLICK TO START</div>
+
+<script>
+const shapes = ["●", "▲", "■", "★"];
+const colors = ["#ff4444", "#4444ff", "#44ff44", "#ffff44"]; // 見やすい色に変更
+const colorNames = {"#ff4444":"赤", "#4444ff":"青", "#44ff44":"緑", "#ffff44":"黄"};
+const patterns = ["none", "stripe", "dot", "check"];
+const patternNames = {"none":"無地", "stripe":"シマ", "dot":"点々", "check":"格子"};
+
+let answer, score = 0, combo = 0, hi = localStorage.hi || 0;
+let timeMax = 10000, timeLeft, timer, speed = 1;
+const ctx = new (window.AudioContext || window.webkitAudioContext)();
+
+function beep(freq, time) {
+    const o = ctx.createOscillator(); const g = ctx.createGain();
+    o.connect(g); g.connect(ctx.destination);
+    o.frequency.value = freq; o.start();
+    g.gain.setValueAtTime(0.1, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + time);
+    o.stop(ctx.currentTime + time);
+}
+
+function genPanels() {
+    let s = new Set(), arr = [];
+    while(arr.length < 16) {
+        let p = { shape: shapes[Math.floor(Math.random()*4)], color: colors[Math.floor(Math.random()*4)], pattern: patterns[Math.floor(Math.random()*4)] };
+        let k = JSON.stringify(p);
+        if(!s.has(k)) { s.add(k); arr.push(p); }
+    }
+    return arr;
+}
+
+function drawPattern(el, p, c) {
+    if(p === "stripe") el.style.background = `repeating-linear-gradient(45deg, ${c}33 0 5px, #111 5px 10px)`;
+    else if(p === "dot") { el.style.background = `radial-gradient(${c}44 20%, transparent 20%)`; el.style.backgroundSize = "10px 10px"; }
+    else if(p === "check") { el.style.background = `linear-gradient(45deg, ${c}33 25%, transparent 25%), linear-gradient(-45deg, ${c}33 25%, transparent 25%)`; el.style.backgroundSize = "10px 10px"; }
+    else el.style.background = "#111";
+}
+
+async function start() {
+    if(ctx.state === 'suspended') ctx.resume();
+    score = 0; combo = 0; speed = 1;
+    updateScore();
+    overlay.style.display = "none";
+    next();
+}
+
+function next() {
+    const grid = document.getElementById("grid");
+    grid.innerHTML = "";
+    let ps = genPanels();
+    answer = ps[Math.floor(Math.random() * 16)];
+
+    document.getElementById("h1").textContent = answer.shape;
+    document.getElementById("h2").textContent = colorNames[answer.color];
+    document.getElementById("h3").textContent = patternNames[answer.pattern];
+
+    ps.forEach(p => {
+        let d = document.createElement("div");
+        d.className = "panel";
+        d.textContent = p.shape;
+        d.style.color = p.color;
+        drawPattern(d, p.pattern, p.color);
+        d.onclick = () => check(d, p);
+        grid.appendChild(d);
+    });
+    resetTimer();
+}
+
+function check(el, p) {
+    if(JSON.stringify(p) === JSON.stringify(answer)) {
+        beep(1200, 0.1); el.classList.add("flash");
+        combo++; score += 100 + (combo * 10);
+        speed += 0.05;
+        updateScore();
+        setTimeout(next, 200);
+    } else {
+        beep(200, 0.3); combo = 0; timeLeft -= 2000;
+        document.body.classList.add("shake");
+        setTimeout(() => document.body.classList.remove("shake"), 200);
+        updateScore();
+    }
+}
+
+function resetTimer() {
+    timeLeft = timeMax;
+    clearInterval(timer);
+    timer = setInterval(() => {
+        timeLeft -= (100 * speed);
+        let p = (timeLeft / timeMax) * 100;
+        const tb = document.getElementById("timeBar");
+        tb.style.width = p + "%";
+        if(p < 30) tb.style.background = "red"; else tb.style.background = "lime";
+        if(timeLeft <= 0) { clearInterval(timer); gameOver(); }
+    }, 100);
+}
+
+function updateScore() {
+    document.getElementById("scoreEl").textContent = score;
+    document.getElementById("comboEl").textContent = combo;
+    if(score > hi) { hi = score; localStorage.hi = hi; }
+    document.getElementById("hiEl").textContent = hi;
+}
+
+function gameOver() {
+    beep(150, 0.6);
+    const ov = document.getElementById("overlay");
+    ov.style.display = "flex";
+    ov.innerHTML = `GAME OVER<br>SCORE: ${score}<br><span style="font-size:20px">RETRY</span>`;
+}
+
+document.getElementById("overlay").onclick = start;
+document.getElementById("hiEl").textContent = hi;
+</script>
+</body>
+</html>
